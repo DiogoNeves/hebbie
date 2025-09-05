@@ -61,15 +61,76 @@ class HebbWrappedLinear(nn.Module):
         self.has_bias = linear.bias is not None
         # Freeze base weights
         self.W_base = nn.Parameter(linear.weight.detach().clone(), requires_grad=False)
-        self.bias = nn.Parameter(linear.bias.detach().clone() if self.has_bias else torch.zeros(self.out_features), requires_grad=False)
-        self.adapter = HebbianAdapter(self.in_features, self.out_features, eta=eta, decay=decay, oja=oja, cap=cap)
+        self.bias = nn.Parameter(
+            linear.bias.detach().clone() if self.has_bias else torch.zeros(self.out_features),
+            requires_grad=False,
+        )
+        self.adapter = HebbianAdapter(
+            self.in_features, self.out_features, eta=eta, decay=decay, oja=oja, cap=cap
+        )
 
     @torch.no_grad()
     def forward(self, x, gate=None):
         if gate is not None:
             self.adapter.set_gate(float(gate))
-        y = F.linear(x, self.W_base + self.adapter.W_fast, self.bias if self.has_bias else None)
+        y = F.linear(
+            x, self.W_base + self.adapter.W_fast, self.bias if self.has_bias else None
+        )
         self.adapter.observe(x, y)  # local pre/post
+        return y
+
+    @torch.no_grad()
+    def hebbian_update(self):
+        self.adapter.update()
+
+    @torch.no_grad()
+    def zero_fast(self):
+        self.adapter.zero_fast()
+
+
+class HebbWrappedAffine(nn.Module):
+    """Wrap either nn.Linear or HF Conv1D as an affine with Hebbian fast weights.
+    Normalises underlying parameter shapes so that forward uses F.linear.
+    """
+
+    def __init__(self, module: nn.Module, eta=1e-3, decay=1e-2, oja=0.1, cap=1e-2):
+        super().__init__()
+        from transformers.pytorch_utils import Conv1D
+
+        if isinstance(module, nn.Linear):
+            in_features = module.in_features
+            out_features = module.out_features
+            weight = module.weight.detach().clone()  # [out,in]
+            bias = (
+                module.bias.detach().clone() if module.bias is not None else torch.zeros(out_features)
+            )
+        elif isinstance(module, Conv1D):
+            # HF Conv1D stores weight [in, out]
+            w = module.weight.detach().clone()
+            weight = w.t().contiguous()  # [out,in]
+            out_features = weight.shape[0]
+            in_features = weight.shape[1]
+            bias = module.bias.detach().clone() if module.bias is not None else torch.zeros(out_features)
+        else:
+            raise TypeError(f"Unsupported module type for HebbWrappedAffine: {type(module)}")
+
+        self.in_features = in_features
+        self.out_features = out_features
+        self.has_bias = bias is not None
+        self.W_base = nn.Parameter(weight, requires_grad=False)
+        self.bias = nn.Parameter(bias, requires_grad=False)
+        self.adapter = HebbianAdapter(
+            self.in_features, self.out_features, eta=eta, decay=decay, oja=oja, cap=cap
+        )
+
+    @torch.no_grad()
+    def forward(self, x, gate=None):
+        if gate is not None:
+            self.adapter.set_gate(float(gate))
+        y = F.linear(
+            x, self.W_base + self.adapter.W_fast, self.bias if self.has_bias else None
+        )
+        self.adapter.observe(x, y)
         return y
 
     @torch.no_grad()

@@ -1,7 +1,8 @@
 import torch
 import torch.nn as nn
 from transformers import AutoModelForCausalLM
-from .hebb_adapter import HebbWrappedLinear
+from transformers.pytorch_utils import Conv1D
+from .hebb_adapter import HebbWrappedLinear, HebbWrappedAffine
 
 def instrument_model_with_hebb(model: nn.Module, name_filter=None, max_wrap=8, **hebb_kw):
     """Wrap a subset of nn.Linear modules with HebbWrappedLinear.
@@ -13,22 +14,24 @@ def instrument_model_with_hebb(model: nn.Module, name_filter=None, max_wrap=8, *
       adapters: list of wrapped modules to call .hebbian_update() / .zero_fast()
     """
     if name_filter is None:
-        # Default: prefer MLP projections (often called 'c_fc', 'fc_in', 'mlp')
+        # Default: prefer MLP projections (often called 'c_fc', 'fc_in', 'mlp') across model families
         def name_filter(n, m):
             nlow = n.lower()
-            return isinstance(m, nn.Linear) and any(tag in nlow for tag in ["mlp", "c_fc", "fc_in", "ff", "lin1"])
+            return any(tag in nlow for tag in ["mlp", "c_fc", "fc_in", "ff", "lin1", "gate_proj", "up_proj", "down_proj"]) 
 
     adapters = []
     count = 0
     for name, module in list(model.named_modules()):
-        if isinstance(module, nn.Linear) and name_filter(name, module) and count < max_wrap:
+        is_affine = isinstance(module, nn.Linear) or isinstance(module, Conv1D)
+        if is_affine and name_filter(name, module) and count < max_wrap:
             parent_name = name.rsplit(".", 1)[0]
             # replace module in parent with HebbWrappedLinear
             parent = model
             if "." in name:
                 for p in name.split(".")[:-1]:
                     parent = getattr(parent, p)
-            wrapped = HebbWrappedLinear(module, **hebb_kw)
+            # Use affine wrapper to support nn.Linear and HF Conv1D
+            wrapped = HebbWrappedAffine(module, **hebb_kw)
             setattr(parent, name.split(".")[-1], wrapped)
             adapters.append(wrapped)
             count += 1
