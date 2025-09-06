@@ -44,3 +44,7 @@
   - `python -m hebbian_mem.run_kv_binding --model distilgpt2 --k 1 --lessons 2` for a batched variant (nonce pairs). You can repeat the final query block to simulate a second session within the same run.
 - Keep answers single‑token for speed/clarity (e.g., “kitchen”). If you later template “Where is the key?”, use teacher: “The key is in the kitchen.” and score first token of the answer.
 - Caveat: Cross‑process persistence (true “new session” after restart) would require saving/loading `W_fast` (not implemented yet). Current validation demonstrates persistence across cache clears and time within a run.
+
+## Confirmation & Efficiency
+- Code confirmation: The current implementation performs Hebbian updates on the forward pass only. Base weights are frozen; adapters (`W_fast`) update via a three‑factor rule with Oja stabilisation and decay. No backpropagation or optimisers are used.
+- Speed benefits: Updating small fast‑weight matrices during forward steps is significantly faster and lighter than running standard training loops (no gradient graph, no optimizer steps), enabling rapid interactive learning and evaluation.

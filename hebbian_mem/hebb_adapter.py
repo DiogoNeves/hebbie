@@ -6,10 +6,11 @@ class HebbianAdapter(nn.Module):
     """Standalone fast-weight adapter.
     Keeps a W_fast matrix updated by a three-factor Hebbian rule with Oja stabilisation and decay.
     """
-    def __init__(self, in_dim, out_dim, eta=1e-3, decay=0.01, oja=0.1, cap=1e-2):
+    def __init__(self, in_dim, out_dim, eta=1e-3, decay=0.01, oja=0.1, cap=1e-2, device=None):
         super().__init__()
         self.in_dim, self.out_dim = in_dim, out_dim
-        self.W_fast = nn.Parameter(torch.zeros(out_dim, in_dim), requires_grad=False)
+        dev = torch.device(device) if device is not None else None
+        self.W_fast = nn.Parameter(torch.zeros(out_dim, in_dim, device=dev), requires_grad=False)
         self.eta = eta
         self.decay = decay
         self.oja = oja
@@ -61,12 +62,13 @@ class HebbWrappedLinear(nn.Module):
         self.has_bias = linear.bias is not None
         # Freeze base weights
         self.W_base = nn.Parameter(linear.weight.detach().clone(), requires_grad=False)
+        base_dev = self.W_base.device
         self.bias = nn.Parameter(
-            linear.bias.detach().clone() if self.has_bias else torch.zeros(self.out_features),
+            linear.bias.detach().clone() if self.has_bias else torch.zeros(self.out_features, device=base_dev),
             requires_grad=False,
         )
         self.adapter = HebbianAdapter(
-            self.in_features, self.out_features, eta=eta, decay=decay, oja=oja, cap=cap
+            self.in_features, self.out_features, eta=eta, decay=decay, oja=oja, cap=cap, device=base_dev
         )
 
     @torch.no_grad()
@@ -102,7 +104,9 @@ class HebbWrappedAffine(nn.Module):
             out_features = module.out_features
             weight = module.weight.detach().clone()  # [out,in]
             bias = (
-                module.bias.detach().clone() if module.bias is not None else torch.zeros(out_features)
+                module.bias.detach().clone()
+                if module.bias is not None
+                else torch.zeros(out_features, device=weight.device)
             )
         elif isinstance(module, Conv1D):
             # HF Conv1D stores weight [in, out]
@@ -110,7 +114,11 @@ class HebbWrappedAffine(nn.Module):
             weight = w.t().contiguous()  # [out,in]
             out_features = weight.shape[0]
             in_features = weight.shape[1]
-            bias = module.bias.detach().clone() if module.bias is not None else torch.zeros(out_features)
+            bias = (
+                module.bias.detach().clone()
+                if module.bias is not None
+                else torch.zeros(out_features, device=weight.device)
+            )
         else:
             raise TypeError(f"Unsupported module type for HebbWrappedAffine: {type(module)}")
 
@@ -120,7 +128,7 @@ class HebbWrappedAffine(nn.Module):
         self.W_base = nn.Parameter(weight, requires_grad=False)
         self.bias = nn.Parameter(bias, requires_grad=False)
         self.adapter = HebbianAdapter(
-            self.in_features, self.out_features, eta=eta, decay=decay, oja=oja, cap=cap
+            self.in_features, self.out_features, eta=eta, decay=decay, oja=oja, cap=cap, device=weight.device
         )
 
     @torch.no_grad()

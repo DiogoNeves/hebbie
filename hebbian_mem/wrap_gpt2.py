@@ -32,6 +32,8 @@ def instrument_model_with_hebb(model: nn.Module, name_filter=None, max_wrap=8, *
                     parent = getattr(parent, p)
             # Use affine wrapper to support nn.Linear and HF Conv1D
             wrapped = HebbWrappedAffine(module, **hebb_kw)
+            # Tag the wrapper with its module path name for persistence
+            setattr(wrapped, "_wrapped_name", name)
             setattr(parent, name.split(".")[-1], wrapped)
             adapters.append(wrapped)
             count += 1
